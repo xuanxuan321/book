@@ -1,0 +1,773 @@
+openapi: 3.0.3
+info:
+  title: Template-Cloning Report Generation API
+  description: API for intelligent report generation from templates and knowledge bases
+  version: 1.0.0
+  contact:
+    name: Development Team
+    email: dev@template-cloning.com
+
+servers:
+  - url: http://localhost:3000/api
+    description: Development server
+  - url: https://app.template-cloning.com/api
+    description: Production server
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        subscription_tier:
+          type: string
+          enum: [free, pro, enterprise]
+        created_at:
+          type: string
+          format: date-time
+      required: [id, email, name, subscription_tier]
+
+    Template:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+        file_type:
+          type: string
+          enum: [markdown, html, docx, pdf]
+        file_size:
+          type: integer
+          minimum: 0
+          maximum: 52428800  # 50MB
+        processing_status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        structure_analysis:
+          type: object
+          nullable: true
+        style_profile:
+          type: object
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, name, file_type, processing_status]
+
+    KnowledgeBase:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+        type:
+          type: string
+          enum: [file_collection, database_connection, api_endpoint]
+        total_documents:
+          type: integer
+          minimum: 0
+        total_size:
+          type: integer
+          minimum: 0
+        indexing_status:
+          type: string
+          enum: [pending, indexing, completed, failed]
+        last_indexed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+      required: [id, name, type, indexing_status]
+
+    GeneratedReport:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+        quality_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        review_status:
+          type: string
+          enum: [draft, under_review, approved, published]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        template:
+          $ref: '#/components/schemas/Template'
+      required: [id, name, review_status, template]
+
+    ReportSection:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        section_key:
+          type: string
+        title:
+          type: string
+        content:
+          type: string
+        content_sources:
+          type: array
+          items:
+            type: string
+        confidence_score:
+          type: number
+          minimum: 0
+          maximum: 100
+        user_edited:
+          type: boolean
+          default: false
+        order_index:
+          type: integer
+          minimum: 0
+      required: [id, section_key, title, content, confidence_score, order_index]
+
+    ReportGenerationJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, processing, completed, failed, cancelled]
+        progress_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        current_step:
+          type: string
+        error_message:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        result_report_id:
+          type: string
+          format: uuid
+          nullable: true
+      required: [id, status, progress_percentage]
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          nullable: true
+      required: [error, message]
+
+    ValidationError:
+      type: object
+      properties:
+        error:
+          type: string
+          enum: [validation_error]
+        message:
+          type: string
+        field_errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+      required: [error, message, field_errors]
+
+security:
+  - bearerAuth: []
+
+paths:
+  # Authentication
+  /auth/profile:
+    get:
+      summary: Get current user profile
+      tags: [Authentication]
+      responses:
+        '200':
+          description: User profile retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Templates
+  /templates:
+    get:
+      summary: List user templates
+      tags: [Templates]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, completed, failed]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Templates retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  templates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Template'
+                  total:
+                    type: integer
+                  has_more:
+                    type: boolean
+
+    post:
+      summary: Upload new template
+      tags: [Templates]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+              required: [name, file]
+      responses:
+        '201':
+          description: Template uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+
+  /templates/{templateId}:
+    parameters:
+      - name: templateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      summary: Get template details
+      tags: [Templates]
+      responses:
+        '200':
+          description: Template retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '404':
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      summary: Update template metadata
+      tags: [Templates]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Template updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Template'
+        '404':
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      summary: Delete template
+      tags: [Templates]
+      responses:
+        '204':
+          description: Template deleted successfully
+        '404':
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Knowledge Bases
+  /knowledge-bases:
+    get:
+      summary: List user knowledge bases
+      tags: [Knowledge Bases]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, indexing, completed, failed]
+      responses:
+        '200':
+          description: Knowledge bases retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  knowledge_bases:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeBase'
+
+    post:
+      summary: Create new knowledge base
+      tags: [Knowledge Bases]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+                type:
+                  type: string
+                  enum: [file_collection]
+                configuration:
+                  type: object
+              required: [name, type]
+      responses:
+        '201':
+          description: Knowledge base created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+
+  /knowledge-bases/{knowledgeBaseId}:
+    parameters:
+      - name: knowledgeBaseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      summary: Get knowledge base details
+      tags: [Knowledge Bases]
+      responses:
+        '200':
+          description: Knowledge base retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+
+    delete:
+      summary: Delete knowledge base
+      tags: [Knowledge Bases]
+      responses:
+        '204':
+          description: Knowledge base deleted successfully
+
+  /knowledge-bases/{knowledgeBaseId}/documents:
+    parameters:
+      - name: knowledgeBaseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    post:
+      summary: Upload documents to knowledge base
+      tags: [Knowledge Bases]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+              required: [files]
+      responses:
+        '201':
+          description: Documents uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uploaded_count:
+                    type: integer
+                  processing_jobs:
+                    type: array
+                    items:
+                      type: string
+                      format: uuid
+
+  # Report Generation
+  /reports:
+    get:
+      summary: List user reports
+      tags: [Reports]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, under_review, approved, published]
+        - name: template_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Reports retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GeneratedReport'
+
+    post:
+      summary: Generate new report
+      tags: [Reports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+                template_id:
+                  type: string
+                  format: uuid
+                knowledge_base_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  minItems: 1
+                parameters:
+                  type: object
+                  properties:
+                    content_threshold:
+                      type: number
+                      minimum: 0
+                      maximum: 100
+                      default: 70
+                    regenerate_sections:
+                      type: array
+                      items:
+                        type: string
+              required: [name, template_id, knowledge_base_ids]
+      responses:
+        '202':
+          description: Report generation started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportGenerationJob'
+
+  /reports/{reportId}:
+    parameters:
+      - name: reportId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      summary: Get report details with sections
+      tags: [Reports]
+      responses:
+        '200':
+          description: Report retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - $ref: '#/components/schemas/GeneratedReport'
+                  - type: object
+                    properties:
+                      sections:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ReportSection'
+
+    put:
+      summary: Update report metadata and status
+      tags: [Reports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                description:
+                  type: string
+                review_status:
+                  type: string
+                  enum: [draft, under_review, approved, published]
+      responses:
+        '200':
+          description: Report updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneratedReport'
+
+  /reports/{reportId}/sections/{sectionId}:
+    parameters:
+      - name: reportId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: sectionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    put:
+      summary: Update report section content
+      tags: [Reports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                review_notes:
+                  type: string
+              required: [content]
+      responses:
+        '200':
+          description: Section updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSection'
+
+  /reports/{reportId}/export:
+    parameters:
+      - name: reportId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    post:
+      summary: Export report to file
+      tags: [Reports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                format:
+                  type: string
+                  enum: [pdf, docx, html, markdown]
+                options:
+                  type: object
+              required: [format]
+      responses:
+        '200':
+          description: Export completed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  download_url:
+                    type: string
+                    format: uri
+                  expires_at:
+                    type: string
+                    format: date-time
+
+  # Generation Jobs
+  /generation-jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      summary: Get generation job status
+      tags: [Generation Jobs]
+      responses:
+        '200':
+          description: Job status retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportGenerationJob'
+
+    delete:
+      summary: Cancel generation job
+      tags: [Generation Jobs]
+      responses:
+        '200':
+          description: Job cancelled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportGenerationJob'
+
+tags:
+  - name: Authentication
+    description: User authentication and profile management
+  - name: Templates
+    description: Template upload and management
+  - name: Knowledge Bases
+    description: Knowledge base and document management
+  - name: Reports
+    description: Report generation and editing
+  - name: Generation Jobs
+    description: Background job monitoring
